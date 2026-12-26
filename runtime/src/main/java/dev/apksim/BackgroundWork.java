@@ -188,7 +188,7 @@ final class BackgroundWork {
     try {
       Class<? extends Service> cls = Class.forName(j.getService().getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
       ServiceController<? extends Service> c = Robolectric.buildService(cls).create();
-      JobRun run = new JobRun(js, j.getId(), c);
+      JobRun run = new JobRun(j.getId(), ShadowSimJobScheduler.workOf(js, j.getId()), c);
       lastRun.put(j.getId(), SystemClock.uptimeMillis());
       System.err.println("[apksim] job " + j.getId() + " runs in " + j.getService().getShortClassName());
       run.start(j);
@@ -207,10 +207,9 @@ final class BackgroundWork {
   private void finished(JobScheduler js, int id, JobRun run) {
     run.service.destroy();
     SystemLimits.destroyed(run.service.get());
-    run.giveBack();
+    ShadowSimJobScheduler.ended(js, id, run.work, run.close());
     JobInfo j = js.getPendingJob(id);
-    if (j != null && !j.isPeriodic()) {
-      ShadowSimJobScheduler.done(js, id);  // a one-off job is done once it finishes, unless work came for it meanwhile
+    if (j == null || !j.isPeriodic()) {  // (also one cancelled meanwhile: a later job of that id is a new one)
       firstSeen.remove(id);
       lastRun.remove(id);
     }

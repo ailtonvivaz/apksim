@@ -8,14 +8,11 @@ import android.app.job.IJobCallback;
 import android.app.job.IJobService;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
-import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.app.job.JobWorkItem;
 import android.content.Intent;
 import android.os.IBinder;
 import android.os.RemoteException;
-import java.util.HashMap;
-import java.util.Map;
 import org.robolectric.android.controller.ServiceController;
 
 /**
@@ -24,18 +21,18 @@ import org.robolectric.android.controller.ServiceController;
  * JobIntentService is a plain Service with a JobServiceEngine. The engine calls back from the app's worker threads.
  *
  * <p>The job ends when the app says so (jobFinished, onStartJob answering false), or when it asks for more work, there is
- * none, and all it took is completed. Work it took and did not complete is given out again by the job's next run.
+ * none, and all it took is completed.
  */
 final class JobRun extends IJobCallback.Stub {
   final ServiceController<? extends Service> service;
-  private final JobScheduler scheduler;
   private final int id;
-  private final Map<Integer, JobWorkItem> taken = new HashMap<>();  // guarded by this
+  final ShadowSimJobScheduler.Work work;
   private boolean finished;  // guarded by this
+  private boolean ranOut;  // guarded by this
 
-  JobRun(JobScheduler scheduler, int id, ServiceController<? extends Service> service) {
-    this.scheduler = scheduler;
+  JobRun(int id, ShadowSimJobScheduler.Work work, ServiceController<? extends Service> service) {
     this.id = id;
+    this.work = work;
     this.service = service;
   }
 
@@ -63,24 +60,23 @@ final class JobRun extends IJobCallback.Stub {
     finished = true;
   }
 
-  /** Once the run is over: what the app took and never completed goes back, first in line. */
-  synchronized void giveBack() {
-    ShadowSimJobScheduler.giveBack(scheduler, id, taken.values());
-    taken.clear();
+  /** The run is over: a worker that still asks gets no more work. Whether it ended for want of work. */
+  synchronized boolean close() {
+    finished = true;
+    return ranOut;
   }
 
   @Override
   public synchronized JobWorkItem dequeueWork(int jobId) {
     if (finished) return null;
-    JobWorkItem work = ShadowSimJobScheduler.takeWork(scheduler, id);
-    if (work != null) taken.put(work.getWorkId(), work);
-    else if (taken.isEmpty()) finished = true;
-    return work;
+    JobWorkItem item = ShadowSimJobScheduler.take(work);
+    if (item == null && ShadowSimJobScheduler.holdsNone(work)) finished = ranOut = true;
+    return item;
   }
 
   @Override
-  public synchronized boolean completeWork(int jobId, int workId) {
-    return taken.remove(workId) != null;
+  public boolean completeWork(int jobId, int workId) {
+    return ShadowSimJobScheduler.complete(work, workId);
   }
 
   @Override
