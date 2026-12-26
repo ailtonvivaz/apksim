@@ -5,9 +5,7 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Application;
 import android.app.Service;
 import android.app.job.JobInfo;
-import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
-import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
@@ -39,7 +37,7 @@ final class BackgroundWork {
   private final Map<ComponentName, Integer> queued = new ConcurrentHashMap<>();
   private final Map<Integer, Long> firstSeen = new HashMap<>();  // job id -> uptime it was first seen
   private final Map<Integer, Long> lastRun = new HashMap<>();
-  private final Map<Integer, ServiceController<? extends Service>> runningJobs = new HashMap<>();
+  private final Map<Integer, JobRun> runningJobs = new HashMap<>();
   private int startId;
 
   private BackgroundWork(Application app) {
@@ -169,7 +167,7 @@ final class BackgroundWork {
     long now = SystemClock.uptimeMillis();
     String result = force >= 0 ? Answers.failed("no pending job " + force) : null;
     runningJobs.entrySet().removeIf(e -> {
-      if (!shadowOf((JobService) e.getValue().get()).getIsJobFinished()) return false;
+      if (!e.getValue().isFinished()) return false;
       finished(js, e.getKey(), e.getValue());
       return true;
     });
@@ -190,29 +188,29 @@ final class BackgroundWork {
     try {
       Class<? extends Service> cls = Class.forName(j.getService().getClassName(), true, app.getClassLoader()).asSubclass(Service.class);
       ServiceController<? extends Service> c = Robolectric.buildService(cls).create();
-      JobParameters p = new JobParameters(null, null, j.getId(), j.getExtras(), j.getTransientExtras(), j.getClipData(), 0, false,
-          j.isExpedited(), j.isUserInitiated(), null, null, null);
+      JobRun run = new JobRun(js, j.getId(), c);
       lastRun.put(j.getId(), SystemClock.uptimeMillis());
       System.err.println("[apksim] job " + j.getId() + " runs in " + j.getService().getShortClassName());
-      boolean more = ((JobService) c.get()).onStartJob(p);
-      if (more) {
-        runningJobs.put(j.getId(), c);
+      run.start(j);
+      if (run.isFinished()) {
+        finished(js, j.getId(), run);
       } else {
-        finished(js, j.getId(), c);
+        runningJobs.put(j.getId(), run);
       }
       return "ran job " + j.getId();
-    } catch (ReflectiveOperationException | RuntimeException e) {
+    } catch (ReflectiveOperationException | android.os.RemoteException | RuntimeException e) {
       System.err.println("[apksim] job " + j.getId() + " failed: " + e);
       return Answers.failed("job " + j.getId() + " failed: " + e);
     }
   }
 
-  private void finished(JobScheduler js, int id, ServiceController<? extends Service> c) {
-    c.destroy();
-    SystemLimits.destroyed(c.get());
+  private void finished(JobScheduler js, int id, JobRun run) {
+    run.service.destroy();
+    SystemLimits.destroyed(run.service.get());
+    run.giveBack();
     JobInfo j = js.getPendingJob(id);
     if (j != null && !j.isPeriodic()) {
-      js.cancel(id);  // a one-off job is done once it finishes
+      ShadowSimJobScheduler.done(js, id);  // a one-off job is done once it finishes, unless work came for it meanwhile
       firstSeen.remove(id);
       lastRun.remove(id);
     }

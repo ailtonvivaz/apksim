@@ -169,6 +169,12 @@ setAlarmClock) fire from Host's loop once `SimClock` reaches them, so within its
 elapsedRealtime, decades ahead): `clock` makes them due, earliest first, a repeating one fires once for all the times
 it missed, and `settle` waits for one due within its horizon (`apksim://alarms`, `ci-smoke.sh`). All contexts'
 AlarmManagers share one list (Robolectric keeps one each). `jobs [run ID]`, `services`, `alarms` list them.
+A job's service is called as a device's scheduler calls it (`JobRun`): a `JobService` directly, any other through the binder of
+its `onBind` (androidx's `JobIntentService` is a plain `Service` with a `JobServiceEngine`; it failed with a ClassCastException).
+Its `JobParameters` have a callback, so `dequeueWork` and `completeWork` work: `ShadowSimJobScheduler` keeps what
+`JobScheduler.enqueue` was given, which Robolectric drops, and a job that asks for more when nothing is left or out ends there.
+Items taken and not completed go to the next run with a higher delivery count. Checked by `apksim://jobs` in `ci-smoke.sh`. Not
+done: jobs in a namespace, `onStopJob`, a reschedule asked for in `jobFinished`, the BIND_JOB_SERVICE permission check.
 Bound services (`BoundServices`, from `TestActivities.ShadowSimInstrumentation`'s bindService/unbindService, so in
 test runs and running instances alike): Robolectric never runs a service on bind and calls onServiceConnected with a
 registered binder, else with (null, null). For a service in the app's own manifest apksim binds as a device does: a
