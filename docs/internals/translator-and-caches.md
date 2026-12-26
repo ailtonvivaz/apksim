@@ -586,7 +586,9 @@ with several APKs.
 - **Code.** `AppClasses` maps the DEX files of the base and then of each split, in that order, as the class loader of
   a non-isolated package does (the base's `classes.dex` first); a split's DEX file is named `split_NAME.apk!classes.dex`
   for baseline profiles, and Java resources a split brings are found after the base's. The class cache keys DEX files
-  by CRC as before.
+  by CRC as before. A resource's URL has a device's path, `file:/…/base.apk!/NAME` (the split's file for a split's): libraries
+  read their own APK's path out of it, and `substring` up to a missing `!` threw. The protocol stays `apksim:` where a device
+  has `jar:`, as `URLStreamHandler.setURL` cannot change it. Checked by `JavaResourceTest`.
 - **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
 - **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
   several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for
