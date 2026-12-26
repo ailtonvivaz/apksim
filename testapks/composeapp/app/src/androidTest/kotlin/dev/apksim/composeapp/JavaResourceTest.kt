@@ -33,6 +33,16 @@ class JavaResourceTest {
     assertEquals(expected.toList(), loader.getResource(RESOURCE)!!.openStream().use { it.readBytes() }.toList())
   }
 
+  /** kotlin/collections/collections.kotlin_builtins and kotlin/kotlin.kotlin_builtins, one from the address of the other. */
+  @Test
+  fun aNameIsRelativeToTheResourceItIsAskedFrom() {
+    val collections = loader.getResource("kotlin/collections/collections.kotlin_builtins")!!
+    assertEquals(loader.getResource(RESOURCE)!!.path, java.net.URL(collections, "../kotlin.kotlin_builtins").path)
+    // From inside a folder, the name of an entry at the APK's root is not that entry.
+    val here = java.net.URL(collections, "AndroidManifest.xml")
+    assertTrue(here.path, here.path.endsWith("!/kotlin/collections/AndroidManifest.xml"))
+  }
+
   @Test
   fun aMissingResourceHasNoAddress() {
     assertNull(loader.getResource("dev/apksim/composeapp/missing.txt"))

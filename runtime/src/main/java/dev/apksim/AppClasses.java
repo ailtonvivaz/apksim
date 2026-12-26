@@ -1647,9 +1647,10 @@ final class AppClasses {
       @Override
       protected void parseURL(URL u, String spec, int start, int limit) {
         String name = spec.substring(start, limit);
-        Path in = name.startsWith("/") || name.endsWith(".class") ? null : classes.holderOf(MappedClassPath.decodePercent(name));
+        // (From another resource's address, not the root's, a name is relative to that one, which super does.)
+        Path in = !rootPath.equals(u.getPath()) || name.startsWith("/") || name.endsWith(".class") ? null : classes.holderOf(MappedClassPath.decodePercent(name));
         if (in == null) super.parseURL(u, spec, start, limit);
-        else setURL(u, u.getProtocol(), "", -1, null, null, in.toUri().toASCIIString().replaceFirst("^file:///", "file:/") + "!/" + name, null, null);
+        else setURL(u, u.getProtocol(), "", -1, null, null, in.toUri().toASCIIString().replaceFirst("^file:///", "file:/").replace("!", "%21") + "!/" + name, null, null);
       }
 
       @Override
