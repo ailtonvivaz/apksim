@@ -27,13 +27,13 @@ final class JobRun extends IJobCallback.Stub {
   final ServiceController<? extends Service> service;
   private final int id;
   final ShadowSimJobScheduler.Work work;
-  private boolean finished;  // guarded by this
-  private boolean ranOut;  // guarded by this
+  private volatile boolean finished;
 
   JobRun(int id, ShadowSimJobScheduler.Work work, ServiceController<? extends Service> service) {
     this.id = id;
     this.work = work;
     this.service = service;
+    work.run = this;
   }
 
   /** On the main thread, the service created. */
@@ -50,28 +50,17 @@ final class JobRun extends IJobCallback.Stub {
   }
 
   boolean isFinished() {
-    synchronized (this) {
-      if (finished) return true;
-    }
-    return service.get() instanceof JobService s && shadowOf(s).getIsJobFinished();  // Robolectric keeps its jobFinished
+    return finished || service.get() instanceof JobService s && shadowOf(s).getIsJobFinished();  // Robolectric keeps its jobFinished
   }
 
-  private synchronized void finish() {
+  /** Also from ShadowSimJobScheduler.take, when there is no more work. */
+  void finish() {
     finished = true;
-  }
-
-  /** The run is over: a worker that still asks gets no more work. Whether it ended for want of work. */
-  synchronized boolean close() {
-    finished = true;
-    return ranOut;
   }
 
   @Override
-  public synchronized JobWorkItem dequeueWork(int jobId) {
-    if (finished) return null;
-    JobWorkItem item = ShadowSimJobScheduler.take(work);
-    if (item == null && ShadowSimJobScheduler.holdsNone(work)) finished = ranOut = true;
-    return item;
+  public JobWorkItem dequeueWork(int jobId) {
+    return ShadowSimJobScheduler.take(work);
   }
 
   @Override

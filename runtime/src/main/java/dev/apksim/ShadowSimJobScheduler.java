@@ -50,6 +50,7 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   @Override
   public int schedule(JobInfo job) {
     synchronized (JOBS) {
+      settle(job.getId());
       int result = checked(job);
       if (result == JobScheduler.RESULT_SUCCESS) replaceWork(job.getId());
       return result;
@@ -82,6 +83,7 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   @Override
   public int enqueue(JobInfo job, JobWorkItem work) {
     synchronized (JOBS) {  // with ended(): the work joins the job, or finds it gone and starts it anew
+      settle(job.getId());
       int result = job.equals(getPendingJob(job.getId())) ? add(job) : schedule(job);
       if (result == JobScheduler.RESULT_SUCCESS) {
         work.setWorkId(++lastWorkId);
@@ -98,7 +100,8 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   static final class Work {
     private final Deque<JobWorkItem> waiting = new ArrayDeque<>();
     private final Map<Integer, JobWorkItem> taken = new LinkedHashMap<>();
-    private boolean gone;  // its job was cancelled or replaced
+    private boolean gone;  // its job is over, was cancelled or replaced
+    volatile JobRun run;  // the last that started with it
 
     private void end() {
       waiting.clear();
@@ -118,6 +121,13 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
     return WORK.computeIfAbsent(namespace, n -> new HashMap<>()).computeIfAbsent(id, i -> new Work());
   }
 
+  /** Ends the job whose run is over: BackgroundWork sees that only at its next turn, and what comes now is another job's. */
+  private void settle(int id) {
+    Map<Integer, Work> mine = WORK.get(real.getNamespace());
+    Work work = mine == null ? null : mine.get(id);
+    if (work != null && work.run != null && work.run.isFinished()) ended(real, id, work);
+  }
+
   /** A new job in place of the one with its id gets that one's work, what a run holds first (JobStatus.stopTrackingJobLocked). */
   private void replaceWork(int id) {
     Map<Integer, Work> mine = WORK.get(real.getNamespace());
@@ -130,18 +140,20 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   }
 
   private void dropWork(int id) {
-    synchronized (JOBS) {
-      Map<Integer, Work> mine = WORK.get(real.getNamespace());
-      Work old = mine == null ? null : mine.remove(id);
-      if (old != null) old.end();
-    }
+    Map<Integer, Work> mine = WORK.get(real.getNamespace());
+    Work old = mine == null ? null : mine.remove(id);
+    if (old != null) old.end();
   }
 
-  /** The next item for a run, delivered once more; null when none waits. */
+  /** The next item for a run, delivered once more; null when none waits, which ends a run that holds none. */
   static JobWorkItem take(Work work) {
     synchronized (JOBS) {
+      if (work.run.isFinished()) return null;
       JobWorkItem item = work.waiting.poll();
-      if (item == null) return null;
+      if (item == null) {
+        if (work.taken.isEmpty()) work.run.finish();  // here, so that no work can come in between
+        return null;
+      }
       item.bumpDeliveryCount();
       work.taken.put(item.getWorkId(), item);
       return item;
@@ -155,25 +167,20 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
     }
   }
 
-  static boolean holdsNone(Work work) {
-    synchronized (JOBS) {
-      return work.taken.isEmpty();
-    }
-  }
-
   /**
-   * The end of a run. A job the app declared finished goes with its work, taken or not; one that ran out of work
-   * ([ranOut]) stays for what came since. A periodic job stays, and so does one scheduled anew during the run.
+   * The end of the run of a job, which goes with its work, completed or not. A periodic job stays, and so does one
+   * scheduled anew during the run or since.
    */
-  static void ended(JobScheduler js, int id, Work work, boolean ranOut) {
+  static void ended(JobScheduler js, int id, Work work) {
     synchronized (JOBS) {
       if (work.gone) return;
-      if (!ranOut) {
-        work.waiting.clear();
-        work.taken.clear();
-      }
       JobInfo j = js.getPendingJob(id);
-      if (work.waiting.isEmpty() && j != null && !j.isPeriodic()) js.cancel(id);
+      if (j != null && !j.isPeriodic()) {
+        js.cancel(id);
+      } else {
+        WORK.get(js.getNamespace()).remove(id);
+        work.end();
+      }
     }
   }
 
@@ -181,8 +188,8 @@ public class ShadowSimJobScheduler extends ShadowJobScheduler.ShadowJobScheduler
   @Override
   public void cancel(int id) {
     super.cancel(id);
-    dropWork(id);
     synchronized (JOBS) {
+      dropWork(id);
       Map<Integer, JobInfo> mine = JOBS.get(real.getNamespace());
       if (mine != null && mine.remove(id) != null && mine.isEmpty()) JOBS.remove(real.getNamespace());
     }

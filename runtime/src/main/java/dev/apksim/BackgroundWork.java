@@ -207,7 +207,7 @@ final class BackgroundWork {
   private void finished(JobScheduler js, int id, JobRun run) {
     run.service.destroy();
     SystemLimits.destroyed(run.service.get());
-    ShadowSimJobScheduler.ended(js, id, run.work, run.close());
+    ShadowSimJobScheduler.ended(js, id, run.work);
     JobInfo j = js.getPendingJob(id);
     if (j == null || !j.isPeriodic()) {  // (also one cancelled meanwhile: a later job of that id is a new one)
       firstSeen.remove(id);
